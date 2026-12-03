@@ -1,6 +1,7 @@
-# 推到 GitHub 后自动编译 Windows 64 位程序：定位源码目录 → 跑单元测试 → 静态检查
-# → 交叉编译 → 把 setbrowser.exe 与 config.json 一起打进 zip，供 Actions 下载 / 发 Release。
-# 放置位置：仓库根目录下的 .github/workflows/build.yml
+# 推到 GitHub 后自动编译 Windows 64 位程序：
+# 定位源码目录 → 跑单元测试 → 静态检查 → 交叉编译 → 把 setbrowser.exe 与 config.json 一起打进 zip。
+# 本仓库的 go.mod 与 config.json 都在仓库根目录，本工作流直接从根目录编译。
+# 放置位置：仓库根目录下的 .github/workflows/ 里（保持文件名 go.yml，直接覆盖即可）。
 name: Build Windows EXE
 
 on:
@@ -10,11 +11,6 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
-
-env:
-  # 自动定位若不准，可在这里写死源码目录（相对仓库根），例如 setbrowser/src 或 setbrowser。
-  # 留空即自动查找。
-  BUILD_DIR: ""
 
 jobs:
   build:
@@ -26,7 +22,7 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: 安装 Go（版本需不低于 go.mod 要求）
+      - name: 安装 Go（不低于 go.mod 要求的 1.26）
         uses: actions/setup-go@v5
         with:
           go-version: '1.26'
@@ -37,66 +33,46 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           echo "===== 仓库顶层结构 ====="
           ls -la
 
+          # go.mod 所在目录 = 源码目录：优先仓库根，其次常见子目录，最后全仓库兜底查找
           dir=""
-          # 1) workflow 顶部 BUILD_DIR 手动指定优先
-          if [ -n "${BUILD_DIR:-}" ] && [ -f "${BUILD_DIR}/go.mod" ]; then
-            dir="$BUILD_DIR"
-          fi
-
-          # 2) 常见固定位置（不再假定一定在 setbrowser/）
+          for c in go.mod src/go.mod setbrowser/go.mod; do
+            if [ -f "$c" ]; then dir=$(dirname "$c"); break; fi
+          done
           if [ -z "$dir" ]; then
-            for c in setbrowser/go.mod setbrowser/go.mod /go.mod go.mod; do
-              if [ -f "$c" ]; then dir=$(dirname "$c"); break; fi
-            done
+            cand=$(find . -name go.mod -not -path './.git/*' | sort | head -n1 || true)
+            if [ -n "$cand" ]; then dir=$(dirname "$cand"); fi
           fi
-
-          # 3) 全仓库查找 go.mod：优先路径含 setbrowser 的，其次层级最浅的
-          if [ -z "$dir" ]; then
-            all=$(find . -name go.mod -not -path './.git/*' -not -path './_sim/*' -not -path './node_modules/*' | sort || true)
-            echo "===== 找到的 go.mod ====="
-            echo "${all:-（无）}"
-            cand=$(printf '%s\n' "$all" | grep -i 'setbrowser' | head -n1 || true)
-            if [ -z "$cand" ]; then
-              cand=$(printf '%s\n' "$all" | awk -F/ '{print NF, $0}' | sort -n | head -n1 | cut -d' ' -f2-)
-            fi
-            [ -n "$cand" ] && dir=$(dirname "$cand")
-          fi
-
           if [ -z "$dir" ] || [ ! -f "$dir/go.mod" ]; then
-            echo "::error::没有找到 go.mod，请检查仓库中源码目录的位置；必要时在 workflow 顶部的 BUILD_DIR 写死路径。"
+            echo "::error::没有找到 go.mod，请确认源码已提交。"
             exit 1
           fi
           dir=$(cd "$dir" && pwd)
-          echo "源码目录: $dir"
 
-          # 配置文件：源码目录内 → 上一级 → 上两级 → 全仓库第一个
+          # 配置文件：源码目录内 → 上一级 → 上两级 → 全仓库兜底
           cfg=""
           for c in "$dir/config.json" "$dir/../config.json" "$dir/../../config.json"; do
-            if [ -f "$c" ]; then cfg=$(cd "$(dirname "$c")" && pwd)/config.json; break; fi
+            if [ -f "$c" ]; then cfg="$(cd "$(dirname "$c")" && pwd)/config.json"; break; fi
           done
           if [ -z "$cfg" ]; then
-            cand=$(find . -name config.json -not -path './.git/*' -not -path './_sim/*' | sort | head -n1 || true)
-            [ -n "$cand" ] && cfg=$(cd "$(dirname "$cand")" && pwd)/config.json
+            cand=$(find . -name config.json -not -path './.git/*' | sort | head -n1 || true)
+            if [ -n "$cand" ]; then cfg="$(cd "$(dirname "$cand")" && pwd)/config.json"; fi
           fi
           if [ -z "$cfg" ] || [ ! -f "$cfg" ]; then
-            echo "::error::没有找到 config.json。请确认它已被提交（别被 .gitignore 忽略），或把 BUILD_DIR 指向包含它的目录。"
+            echo "::error::没有找到 config.json，请确认它已提交且未被 .gitignore 忽略。"
             exit 1
           fi
-          echo "配置文件: $cfg"
 
-          # 说明文档（有就带上，没有不影响）
+          # 说明文档（可选，有就带上）
           doc=""
-          for f in "$dir/README.md" "$dir/../README.md" "$dir/../使用说明.md" "$dir/../../README.md"; do
-            if [ -f "$f" ]; then doc=$(cd "$(dirname "$f")" && pwd)/$(basename "$f"); break; fi
+          for f in "$dir/README.md" "$dir/../README.md"; do
+            if [ -f "$f" ]; then doc="$(cd "$(dirname "$f")" && pwd)/$(basename "$f")"; break; fi
           done
-          if [ -z "$doc" ]; then
-            cand=$(find . -maxdepth 3 \( -name README.md -o -name 使用说明.md \) -not -path './.git/*' | sort | head -n1 || true)
-            [ -n "$cand" ] && doc=$(cd "$(dirname "$cand")" && pwd)/$(basename "$cand")
-          fi
+
+          echo "源码目录: $dir"
+          echo "配置文件: $cfg"
           echo "说明文档: ${doc:-（无）}"
 
           {
@@ -145,7 +121,7 @@ jobs:
           unzip -l setbrowser-windows.zip | grep -q config.json
           echo "发布包校验通过：已包含 setbrowser.exe 与 config.json"
 
-      - name: 上传发布包（每次构建都能在 Actions 页面下载）
+      - name: 上传发布包（Actions 页面可下载）
         uses: actions/upload-artifact@v4
         with:
           name: setbrowser-windows
