@@ -1,28 +1,70 @@
-# This workflow will build a golang project
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-go
-
-name: Go
+# 推到 GitHub 后自动编译 Windows 64 位程序（含单元测试、静态检查、产物下载）。
+# 放法：把本文件放到仓库根目录下的 .github/workflows/build.yml
+name: Build Windows EXE
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
-
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
     steps:
-    - uses: actions/checkout@v4
+      - name: 检出代码
+        uses: actions/checkout@v4
 
-    - name: Set up Go
-      uses: actions/setup-go@v4
-      with:
-        go-version: '1.26'
+      - name: 安装 Go（版本需不低于 go.mod 要求）
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache-dependency-path: '**/go.sum'
 
-    - name: Build
-      run: GOOS=windows GOARCH=amd64 go build -ldflags "-H windowsgui -s -w" -o ../setbrowser.exe .
+      - name: 定位源码目录（含 go.mod 的目录）
+        id: src
+        shell: bash
+        run: |
+          dir=""
+          for c in setbrowser/src/go.mod src/go.mod go.mod; do
+            if [ -f "$c" ]; then dir=$(dirname "$c"); break; fi
+          done
+          if [ -z "$dir" ]; then
+            dir=$(dirname "$(find . -name go.mod -not -path './.git/*' | head -n1)")
+          fi
+          echo "源码目录: $dir"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
-    - name: Test
-      run: GOOS=windows GOARCH=amd64 go build -ldflags "-H windowsgui -s -w" -o ../setbrowser.exe .
+      - name: 单元测试
+        working-directory: ${{ steps.src.outputs.dir }}
+        run: go test ./...
+
+      - name: 静态检查（Windows 目标）
+        working-directory: ${{ steps.src.outputs.dir }}
+        run: GOOS=windows GOARCH=amd64 go vet ./...
+
+      - name: 交叉编译 Windows 64 位 GUI 程序
+        working-directory: ${{ steps.src.outputs.dir }}
+        run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o setbrowser.exe .
+
+      - name: 校验产物
+        working-directory: ${{ steps.src.outputs.dir }}
+        run: file setbrowser.exe && ls -lh setbrowser.exe
+
+      - name: 上传 exe（每次构建都能在 Actions 页面下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: setbrowser-windows
+          path: ${{ steps.src.outputs.dir }}/setbrowser.exe
+          if-no-files-found: error
+
+      - name: 打 tag 时自动发布 Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.src.outputs.dir }}/setbrowser.exe
