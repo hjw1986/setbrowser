@@ -1,4 +1,5 @@
-# 推到 GitHub 后自动编译 Windows 64 位程序（含单元测试、静态检查、产物下载）。
+# 推到 GitHub 后自动编译 Windows 64 位程序：跑单元测试、静态检查，
+# 并把 setbrowser.exe 与 config.json 一起打进 zip，供 Actions 下载 / 发 Release。
 # 放法：把本文件放到仓库根目录下的 .github/workflows/build.yml
 name: Build Windows EXE
 
@@ -26,10 +27,11 @@ jobs:
           go-version: '1.26'
           cache-dependency-path: '**/go.sum'
 
-      - name: 定位源码目录（含 go.mod 的目录）
+      - name: 定位源码目录与配置文件
         id: src
         shell: bash
         run: |
+          set -e
           dir=""
           for c in setbrowser/src/go.mod src/go.mod go.mod; do
             if [ -f "$c" ]; then dir=$(dirname "$c"); break; fi
@@ -38,7 +40,23 @@ jobs:
             dir=$(dirname "$(find . -name go.mod -not -path './.git/*' | head -n1)")
           fi
           echo "源码目录: $dir"
+
+          # 配置文件优先取源码目录内，其次源码目录的上一级
+          cfg=""
+          for c in "$dir/config.json" "$(dirname "$dir")/config.json"; do
+            if [ -f "$c" ]; then cfg="$c"; break; fi
+          done
+          if [ -z "$cfg" ]; then
+            cfg=$(find . -name config.json -not -path './.git/*' | head -n1)
+          fi
+          if [ -z "$cfg" ]; then
+            echo "::warning::未找到 config.json，发布包将只含 exe"
+          else
+            echo "配置文件: $cfg"
+          fi
+
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "cfg=$cfg" >> "$GITHUB_OUTPUT"
 
       - name: 单元测试
         working-directory: ${{ steps.src.outputs.dir }}
@@ -52,19 +70,52 @@ jobs:
         working-directory: ${{ steps.src.outputs.dir }}
         run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o setbrowser.exe .
 
-      - name: 校验产物
+      - name: 校验 exe
         working-directory: ${{ steps.src.outputs.dir }}
         run: file setbrowser.exe && ls -lh setbrowser.exe
 
-      - name: 上传 exe（每次构建都能在 Actions 页面下载）
+      - name: 组装发布包（setbrowser.exe + config.json）
+        shell: bash
+        run: |
+          set -e
+          dir="${{ steps.src.outputs.dir }}"
+          cfg="${{ steps.src.outputs.cfg }}"
+
+          rm -rf package && mkdir -p package
+          cp "$dir/setbrowser.exe" package/setbrowser.exe
+
+          if [ -n "$cfg" ] && [ -f "$cfg" ]; then
+            cp "$cfg" package/config.json
+          else
+            echo "::warning::没有 config.json，发布包里不含配置"
+          fi
+
+          # 顺带带上说明文档（存在哪个就用哪个）
+          for f in "$dir/../使用说明.md" "$dir/../README.md" "$dir/README.md" README.md; do
+            if [ -f "$f" ]; then cp "$f" package/README.md; break; fi
+          done
+
+          ( cd package && zip -r ../setbrowser-windows.zip . )
+          echo "===== 发布包内容 ====="
+          unzip -l setbrowser-windows.zip
+
+      - name: 校验发布包内含 exe 与配置
+        shell: bash
+        run: |
+          set -e
+          unzip -l setbrowser-windows.zip | grep -q setbrowser.exe
+          unzip -l setbrowser-windows.zip | grep -q config.json
+          echo "发布包校验通过：已包含 setbrowser.exe 与 config.json"
+
+      - name: 上传发布包（每次构建都能在 Actions 页面下载）
         uses: actions/upload-artifact@v4
         with:
           name: setbrowser-windows
-          path: ${{ steps.src.outputs.dir }}/setbrowser.exe
+          path: setbrowser-windows.zip
           if-no-files-found: error
 
       - name: 打 tag 时自动发布 Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ steps.src.outputs.dir }}/setbrowser.exe
+          files: setbrowser-windows.zip
