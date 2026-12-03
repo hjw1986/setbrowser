@@ -47,9 +47,9 @@ jobs:
             dir="$BUILD_DIR"
           fi
 
-          # 2) 常见固定位置（不再假定一定在 setbrowser/src）
+          # 2) 常见固定位置（不再假定一定在 setbrowser/）
           if [ -z "$dir" ]; then
-            for c in setbrowser/src/go.mod setbrowser/go.mod src/go.mod go.mod; do
+            for c in setbrowser/go.mod setbrowser/go.mod /go.mod go.mod; do
               if [ -f "$c" ]; then dir=$(dirname "$c"); break; fi
             done
           fi
