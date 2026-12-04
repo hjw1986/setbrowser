@@ -205,10 +205,13 @@
 {
   "display_name": "谷歌浏览器",
   "home_url": "https://www.baidu.com",
+  "mode": "direct",
   "remove_other_browser_shortcuts": true,
   "exe_path": "G:/通用工具/谷歌浏览器/win10/chrome.exe",
+  "search_roots": ["Z:\\", "Y:\\", "X:\\", "W:\\"],
   "shortcut_name": "谷歌浏览器",
-  "shortcut_icon": "browser"
+  "shortcut_icon": "browser",
+  "shortcut_desktop": "auto"
 }
 ```
 
