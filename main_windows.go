@@ -94,6 +94,12 @@ type config struct {
 	// RemoveShortcuts 为 nil 时默认开启：桌面里其他浏览器的快捷方式会被删除；
 	// 写成 false 可关闭该行为。
 	RemoveShortcuts *bool `json:"remove_other_browser_shortcuts"`
+	// RemoveTaskbarShortcuts 为 nil 时默认开启：任务栏里其他浏览器的快捷方式会被删除；
+	// 写成 false 可关闭该行为。
+	RemoveTaskbarShortcuts *bool `json:"remove_other_browser_taskbar_shortcuts"`
+	// TaskbarPin 为 nil 时默认开启：把本程序（或配置目标）固定到任务栏；
+	// 写成 false 可关闭该行为。
+	TaskbarPin *bool `json:"taskbar_pin"`
 
 	// 下面几项用于“按名字也找不到浏览器”时的全盘扫描兜底。
 	// 典型场景：连锁分店/网吧，各机器把绿色版浏览器解压在不同盘符，路径各不相同。
@@ -208,6 +214,14 @@ func loadConfig(path string) (*config, error) {
 	if v := extractField(raw, "remove_other_browser_shortcuts"); v != "" {
 		b := strings.EqualFold(strings.TrimSpace(v), "true")
 		c.RemoveShortcuts = &b
+	}
+	if v := extractField(raw, "remove_other_browser_taskbar_shortcuts"); v != "" {
+		b := strings.EqualFold(strings.TrimSpace(v), "true")
+		c.RemoveTaskbarShortcuts = &b
+	}
+	if v := extractField(raw, "taskbar_pin"); v != "" {
+		b := strings.EqualFold(strings.TrimSpace(v), "true")
+		c.TaskbarPin = &b
 	}
 	if v := extractField(raw, "search_all_drives"); v != "" {
 		b := strings.EqualFold(strings.TrimSpace(v), "true")
@@ -1382,12 +1396,20 @@ func doRedirect(openBrowser bool, bootRun bool) {
 	}
 
 	createShortcutFromDisk()
-	// 桌面清理：仅开机一次性运行（-boot）与看护启动（-watch）执行，双击运行不清理。
+	pinTaskbarFromDisk()
+	// 桌面与任务栏清理：仅开机一次性运行（-boot）与看护启动（-watch）执行，双击运行不清理。
 	if shouldRemoveOtherShortcuts(cfg) {
 		if bootRun {
 			cleanOtherBrowserShortcuts(cfg, b)
 		} else {
 			logf("提示：桌面其他浏览器快捷方式的清理只在开机运行时执行（-boot / -watch），本次双击不清理。")
+		}
+	}
+	if shouldRemoveOtherTaskbarShortcuts(cfg) {
+		if bootRun {
+			cleanOtherBrowserTaskbarShortcuts(cfg, b)
+		} else {
+			logf("提示：任务栏其他浏览器快捷方式的清理只在开机运行时执行（-boot / -watch），本次双击不清理。")
 		}
 	}
 	checkStartupFolder()
@@ -1575,6 +1597,8 @@ func doWatch() {
 	// 并在这里执行一次桌面清理 —— 这是清理唯一的自动触发点，双击运行不清理。
 	createShortcutFromDisk()
 	cleanShortcutsFromDisk()
+	cleanTaskbarShortcutsFromDisk()
+	pinTaskbarFromDisk()
 	doApply()
 	for {
 		time.Sleep(watchInterval)
@@ -1667,6 +1691,8 @@ func main() {
 		doBoot()
 	case "clean":
 		doClean()
+	case "taskbar":
+		doTaskbar()
 	default:
 		doRedirect(!silent, false)
 	}

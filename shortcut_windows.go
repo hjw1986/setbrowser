@@ -326,7 +326,8 @@ func doShortcut() {
 	logf("=== setbrowser shortcut 运行于 %s ===", time.Now().Format("2006-01-02 15:04:05"))
 	logf("程序: %s", exePath)
 	createShortcutFromDisk()
-	logf("完成：桌面快捷方式已就绪。")
+	pinTaskbarFromDisk()
+	logf("完成：桌面与任务栏快捷方式已就绪。")
 }
 
 // createShortcutFromDisk 读配置、必要时定位浏览器，然后在桌面创建快捷方式。

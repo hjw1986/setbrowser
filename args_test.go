@@ -26,6 +26,8 @@ func TestParseMode(t *testing.T) {
 		{"-shortcut 只创建桌面快捷方式", []string{"-shortcut"}, "shortcut", false},
 		{"-lnk 同义，且大小写不敏感", []string{" -LNK "}, "shortcut", false},
 		{"-clean 只清理桌面其他浏览器快捷方式", []string{"-clean"}, "clean", false},
+		{"-taskbar 清理任务栏并固定自身", []string{"-taskbar"}, "taskbar", false},
+		{"-pin 同义", []string{" -PIN "}, "taskbar", false},
 	}
 	for _, c := range cases {
 		gotMode, gotSilent := parseMode(c.args)

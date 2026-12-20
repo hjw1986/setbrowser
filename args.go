@@ -41,6 +41,8 @@ func parseMode(args []string) (mode string, silent bool) {
 			mode = "shortcut"
 		case "-clean", "-cleanshortcuts":
 			mode = "clean"
+		case "-taskbar", "-pin":
+			mode = "taskbar"
 		}
 	}
 	return mode, silent

@@ -323,5 +323,6 @@ func doClean() {
 	logf("=== setbrowser clean 运行于 %s ===", time.Now().Format("2006-01-02 15:04:05"))
 	logf("程序: %s", exePath)
 	cleanShortcutsFromDisk()
-	logf("完成：桌面其他浏览器快捷方式清理已执行。")
+	cleanTaskbarShortcutsFromDisk()
+	logf("完成：桌面与任务栏其他浏览器快捷方式清理已执行。")
 }
