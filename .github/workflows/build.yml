@@ -39,15 +39,26 @@ jobs:
           mkdir -p ../dist
           go build -ldflags="-H=windowsgui -s -w" -o ../dist/setbrowser.exe .
 
+      - name: Copy config file
+        working-directory: .
+        run: |
+          if [ -f config.json ]; then
+            cp config.json dist/config.json
+          elif [ -f src/config.json ]; then
+            cp src/config.json dist/config.json
+          else
+            echo "::warning::未找到 config.json，产物中仅包含 setbrowser.exe"
+          fi
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: setbrowser-windows-amd64
-          path: dist/setbrowser.exe
+          path: dist/
           if-no-files-found: error
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/setbrowser.exe
+          files: dist/*
