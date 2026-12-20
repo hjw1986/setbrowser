@@ -258,17 +258,9 @@ func ensureTaskbarShortcutFromConfig(cfg *config, b browserInfo) error {
 		lnkArgs = strings.TrimSpace(cfg.ShortcutURL)
 	}
 	dst := filepath.Join(dir, p.Name)
-	// 若已存在，先检查目标是否一致：一致则原地更新属性；
-	// 注意：如果只是之前直接写入的文件但未真正注册到 Taskband，依然可以重新走一次 COM 固定。
+	// 若任务栏目录里已存在同名快捷方式，直接跳过，保证只创建一次。
 	if st, err := os.Stat(dst); err == nil && !st.IsDir() && st.Size() > 0 {
-		if err := writeShellLinkArgs(dst, p.Target, p.WorkDir, p.Desc, p.Icon, lnkArgs); err != nil {
-			return err
-		}
-		if comErr := modifyTaskbarPinCOM(dst, true); comErr != nil {
-			logf("[任务栏] COM 确认固定未生效（%v），已保留现有快捷方式: %s", comErr, dst)
-		} else {
-			logf("[任务栏] 已更新并固定任务栏快捷方式: %s → %s", dst, p.Target)
-		}
+		logf("[任务栏] 任务栏快捷方式已存在，跳过重复创建: %s", dst)
 		return nil
 	}
 

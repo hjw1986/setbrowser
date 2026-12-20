@@ -1401,8 +1401,7 @@ func doRedirect(openBrowser bool, bootRun bool) {
 	}
 
 	createShortcutFromDisk()
-	pinTaskbarFromDisk()
-	// 桌面与任务栏清理：仅开机一次性运行（-boot）与看护启动（-watch）执行，双击运行不清理。
+	// 桌面与任务栏操作：仅开机一次性运行（-boot）执行，双击运行不动任务栏也不清理桌面。
 	if shouldRemoveOtherShortcuts(cfg) {
 		if bootRun {
 			cleanOtherBrowserShortcuts(cfg, b)
@@ -1410,12 +1409,15 @@ func doRedirect(openBrowser bool, bootRun bool) {
 			logf("提示：桌面其他浏览器快捷方式的清理只在开机运行时执行（-boot / -watch），本次双击不清理。")
 		}
 	}
-	if shouldRemoveOtherTaskbarShortcuts(cfg) {
-		if bootRun {
+	if bootRun {
+		if shouldRemoveOtherTaskbarShortcuts(cfg) {
 			cleanOtherBrowserTaskbarShortcuts(cfg, b)
-		} else {
-			logf("提示：任务栏其他浏览器快捷方式的清理只在开机运行时执行（-boot / -watch），本次双击不清理。")
 		}
+		if err := ensureTaskbarShortcutFromConfig(cfg, b); err != nil {
+			logf("[任务栏] 固定失败: %v", err)
+		}
+	} else {
+		logf("提示：任务栏清理与固定只在开机运行时执行（-boot），本次双击不操作任务栏。")
 	}
 	checkStartupFolder()
 	if openBrowser {
