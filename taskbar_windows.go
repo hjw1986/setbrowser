@@ -5,8 +5,9 @@
 //     把指向其他浏览器（或文件名含其他浏览器标识词）的 .lnk / .url 取消固定并删除
 //     （删除前同样先备份到 exe 目录下的 _removed_shortcuts）。
 //  2. 把本程序（或配置指定的 shortcut_target / shortcut_icon）固定到任务栏：
-//     优先通过 Shell.Application 的“固定到任务栏”菜单动作触发；若系统版本屏蔽了
-//     该动作（例如较新的 Windows 10 / 11），则退回直接将 .lnk 写入 TaskBar 目录。
+//     - 优先使用 Windows 10/11 底层的 IPinnedList3::Modify COM 接口（CLSID_TaskbandPin）；
+//     - 若系统不支持（如更早的 Windows 7/8/10 版本），退回 Shell.Application 菜单动作；
+//     - 若两者均失败，再退回直接将 .lnk 写入 TaskBar 目录。
 package main
 
 import (
@@ -14,13 +15,37 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
 // taskbarRelativeDir 是 Windows 存放“固定到任务栏”快捷方式的相对路径。
 const taskbarRelativeDir = `Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar`
+
+// IPinnedList3 COM 相关常量（Windows 10 1809+ / Windows 11 固定与取消固定任务栏）。
+var (
+	// {90AA3A4E-1CBA-4233-B8BB-535773D48449} CLSID_TaskbandPin
+	clsidTaskbandPin = windows.GUID{
+		Data1: 0x90AA3A4E, Data2: 0x1CBA, Data3: 0x4233,
+		Data4: [8]byte{0xB8, 0xBB, 0x53, 0x57, 0x73, 0xD4, 0x84, 0x49},
+	}
+	// {0DD79AE2-D156-45D4-9EEB-3B549769E940} IID_IPinnedList3
+	iidPinnedList3 = windows.GUID{
+		Data1: 0x0DD79AE2, Data2: 0xD156, Data3: 0x45D4,
+		Data4: [8]byte{0x9E, 0xEB, 0x3B, 0x54, 0x97, 0x69, 0xE9, 0x40},
+	}
+	modShell32            = windows.NewLazySystemDLL("shell32.dll")
+	procILCreateFromPathW = modShell32.NewProc("ILCreateFromPathW")
+	procILFree            = modShell32.NewProc("ILFree")
+)
+
+const (
+	pinnedList3Modify = 16 // IPinnedList3::Modify（虚表第 17 项，从 0 开始）
+	plmcExplorer      = 4  // PLMC_EXPLORER
+)
 
 // shouldRemoveOtherTaskbarShortcuts 读配置里 remove_other_browser_taskbar_shortcuts；
 // 未设置时默认开启（跟随“自动删除其他浏览器快捷方式”的行为）。
@@ -52,13 +77,60 @@ func taskbarDir() (string, error) {
 	return "", fmt.Errorf("未找到任务栏固定目录（APPDATA 为空）")
 }
 
+// modifyTaskbarPinCOM 调用 IPinnedList3::Modify(unpinPIDL, pinPIDL, PLMC_EXPLORER)。
+// pin=true 为固定，pin=false 为取消固定。
+func modifyTaskbarPinCOM(lnkPath string, pin bool) error {
+	_ = windows.CoInitializeEx(0, coinitApartmentThread)
+	defer windows.CoUninitialize()
+
+	var pinnedList unsafe.Pointer
+	hr, _, _ := procCoCreateInstance.Call(
+		uintptr(unsafe.Pointer(&clsidTaskbandPin)),
+		0,
+		clsctxInprocServer,
+		uintptr(unsafe.Pointer(&iidPinnedList3)),
+		uintptr(unsafe.Pointer(&pinnedList)),
+	)
+	if hr != 0 || pinnedList == nil {
+		return fmt.Errorf("创建 IPinnedList3 失败 (HRESULT=0x%08X)", uint32(hr))
+	}
+	defer comRelease(pinnedList)
+
+	p, err := windows.UTF16PtrFromString(lnkPath)
+	if err != nil {
+		return err
+	}
+	pidl, _, _ := procILCreateFromPathW.Call(uintptr(unsafe.Pointer(p)))
+	if pidl == 0 {
+		return fmt.Errorf("ILCreateFromPathW 返回空: %s", lnkPath)
+	}
+	defer procILFree.Call(pidl)
+
+	var unpinPIDL, pinPIDL uintptr
+	if pin {
+		pinPIDL = pidl
+	} else {
+		unpinPIDL = pidl
+	}
+	hr2, _, _ := syscall.SyscallN(
+		comMethod(pinnedList, pinnedList3Modify),
+		uintptr(pinnedList),
+		unpinPIDL,
+		pinPIDL,
+		uintptr(plmcExplorer),
+	)
+	if hr2 != 0 {
+		return fmt.Errorf("IPinnedList3::Modify 失败 (HRESULT=0x%08X)", uint32(hr2))
+	}
+	return nil
+}
+
 // psQuote 把字符串安全包进 PowerShell 单引号字面量里。
 func psQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-// invokeTaskbarVerb 通过 PowerShell 调用 Shell.Application 的任务栏固定/取消固定动作。
-// pin=true 执行“固定到任务栏”，pin=false 执行“从任务栏取消固定”。
+// invokeTaskbarVerb 通过 PowerShell 调用 Shell.Application 的任务栏固定/取消固定动作（旧版系统兜底）。
 func invokeTaskbarVerb(lnkPath string, pin bool) error {
 	var cond string
 	if pin {
@@ -138,11 +210,13 @@ func cleanOtherBrowserTaskbarShortcuts(cfg *config, target browserInfo) {
 		if !del {
 			continue
 		}
-		// 先尝试通过 Shell 取消固定，让资源管理器同步更新 Taskband 缓存。
-		if err := invokeTaskbarVerb(full, false); err != nil {
-			logf("[任务栏] 取消固定菜单动作未生效 %s（%v），改为直接备份删除文件。", e.Name(), err)
+		// 1) 优先用 IPinnedList3::Modify 取消固定；2) 退回 Shell 菜单动作；3) 若文件仍在则备份删除。
+		if err := modifyTaskbarPinCOM(full, false); err != nil {
+			logf("[任务栏] COM 取消固定未生效 %s（%v），尝试 Shell 菜单动作。", e.Name(), err)
+			if vErr := invokeTaskbarVerb(full, false); vErr != nil {
+				logf("[任务栏] 取消固定菜单动作未生效 %s（%v），改为直接备份删除文件。", e.Name(), vErr)
+			}
 		}
-		// 若文件仍在，则备份并删除。
 		if _, statErr := os.Stat(full); statErr == nil {
 			if rmErr := backupAndRemoveShortcut(full); rmErr != nil {
 				logf("[任务栏] 删除 %s 失败: %v", e.Name(), rmErr)
@@ -180,24 +254,34 @@ func ensureTaskbarShortcutFromConfig(cfg *config, b browserInfo) error {
 	}
 
 	dst := filepath.Join(dir, p.Name)
-	// 若已存在同名或指向同一目标的快捷方式，直接原地更新，避免重复固定。
+	// 若已存在，先检查目标是否一致：一致则原地更新属性；
+	// 注意：如果只是之前直接写入的文件但未真正注册到 Taskband，依然可以重新走一次 COM 固定。
 	if st, err := os.Stat(dst); err == nil && !st.IsDir() && st.Size() > 0 {
 		if err := writeShellLink(dst, p.Target, p.WorkDir, p.Desc, p.Icon); err != nil {
 			return err
 		}
-		logf("[任务栏] 已更新任务栏快捷方式: %s → %s", dst, p.Target)
+		if comErr := modifyTaskbarPinCOM(dst, true); comErr != nil {
+			logf("[任务栏] COM 确认固定未生效（%v），已保留现有快捷方式: %s", comErr, dst)
+		} else {
+			logf("[任务栏] 已更新并固定任务栏快捷方式: %s → %s", dst, p.Target)
+		}
 		return nil
 	}
 
-	// 先在临时目录生成一个同名 .lnk，再尝试通过 Shell“固定到任务栏”动作固定；
-	// 这样可以避开重复文件，并在支持该动作的系统上立刻更新 Taskband。
+	// 在临时目录生成同名 .lnk，优先通过 IPinnedList3::Modify 固定；
+	// 失败再试 Shell.Application 菜单动作；两者都失败才直接写入 TaskBar 目录。
 	tmpDir, err := os.MkdirTemp("", "setbrowser-tb-*")
 	if err == nil {
 		defer os.RemoveAll(tmpDir)
 		tmpLnk := filepath.Join(tmpDir, p.Name)
 		if wErr := writeShellLink(tmpLnk, p.Target, p.WorkDir, p.Desc, p.Icon); wErr == nil {
+			if comErr := modifyTaskbarPinCOM(tmpLnk, true); comErr == nil {
+				logf("[任务栏] 已通过 IPinnedList3 固定到任务栏: %s → %s", p.Name, p.Target)
+				return nil
+			} else {
+				logf("[任务栏] IPinnedList3 固定失败（%v），尝试系统菜单动作。", comErr)
+			}
 			if pinErr := invokeTaskbarVerb(tmpLnk, true); pinErr == nil {
-				// 确认是否已落入任务栏目录。
 				if st, sErr := os.Stat(dst); sErr == nil && st.Size() > 0 {
 					logf("[任务栏] 已通过系统动作固定到任务栏: %s → %s", dst, p.Target)
 					return nil
@@ -208,13 +292,11 @@ func ensureTaskbarShortcutFromConfig(cfg *config, b browserInfo) error {
 		}
 	}
 
-	// 兜底：直接写入 User Pinned\TaskBar 目录。
-	// 注：较新的 Windows 10/11 会限制第三方程序直接调用“固定到任务栏”，
-	// 直接写入的 .lnk 在某些系统上需要重启资源管理器或手动固定才能立即显示。
+	// 最后兜底：直接写入 User Pinned\TaskBar 目录。
 	if err := writeShellLink(dst, p.Target, p.WorkDir, p.Desc, p.Icon); err != nil {
 		return err
 	}
-	logf("[任务栏] 已写入任务栏快捷方式: %s → %s（图标: %s）", dst, p.Target, p.Icon)
+	logf("[任务栏] 已写入任务栏快捷方式（兜底）: %s → %s（图标: %s）", dst, p.Target, p.Icon)
 	return nil
 }
 
