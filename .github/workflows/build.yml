@@ -31,24 +31,20 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Run unit tests
-        working-directory: src
         run: go test -v ./...
 
       - name: Build Windows executable
-        working-directory: src
         env:
           GOOS: windows
           GOARCH: amd64
         run: |
-          mkdir -p ../dist
-          go build -ldflags="-H=windowsgui -s -w" -o ../dist/setbrowser.exe .
+          mkdir -p dist
+          go build -ldflags="-H=windowsgui -s -w" -o dist/setbrowser.exe .
 
       - name: Copy config file
         run: |
           if [ -f config.json ]; then
             cp config.json dist/config.json
-          elif [ -f src/config.json ]; then
-            cp src/config.json dist/config.json
           fi
 
       - name: Upload artifact
