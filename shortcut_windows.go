@@ -41,6 +41,7 @@ const (
 	shellLinkSetPath       = 20  // IShellLinkW::SetPath
 	shellLinkSetDesc       = 7   // IShellLinkW::SetDescription
 	shellLinkSetWorkingDir = 9   // IShellLinkW::SetWorkingDirectory
+	shellLinkSetArgs       = 11  // IShellLinkW::SetArguments
 	shellLinkSetIcon       = 17  // IShellLinkW::SetIconLocation
 	persistFileSave        = 6   // IPersistFile::Save
 	iunknownQueryInterface = 0   // IUnknown::QueryInterface
@@ -83,8 +84,13 @@ func desktopDir() (string, error) {
 	return "", fmt.Errorf("未找到桌面目录")
 }
 
-// writeShellLink 用 IShellLinkW + IPersistFile 写一个 .lnk 文件。
+// writeShellLink 用 IShellLinkW + IPersistFile 写一个 .lnk 文件（不带启动参数）。
 func writeShellLink(lnkPath, target, workDir, desc, icon string) error {
+	return writeShellLinkArgs(lnkPath, target, workDir, desc, icon, "")
+}
+
+// writeShellLinkArgs 用 IShellLinkW + IPersistFile 写一个可带启动参数的 .lnk 文件。
+func writeShellLinkArgs(lnkPath, target, workDir, desc, icon, args string) error {
 	// COM 初始化：已初始化过会返回 S_FALSE，这里忽略即可。
 	_ = windows.CoInitializeEx(0, coinitApartmentThread)
 	defer windows.CoUninitialize()
@@ -119,6 +125,12 @@ func writeShellLink(lnkPath, target, workDir, desc, icon string) error {
 	if desc != "" {
 		if p, err := windows.UTF16PtrFromString(desc); err == nil {
 			syscall.SyscallN(comMethod(shellLink, shellLinkSetDesc),
+				uintptr(shellLink), uintptr(unsafe.Pointer(p)))
+		}
+	}
+	if args != "" {
+		if p, err := windows.UTF16PtrFromString(args); err == nil {
+			syscall.SyscallN(comMethod(shellLink, shellLinkSetArgs),
 				uintptr(shellLink), uintptr(unsafe.Pointer(p)))
 		}
 	}
@@ -185,7 +197,11 @@ func ensureShortcutFromConfig(cfg *config, b browserInfo) error {
 		if st, err := os.Stat(lnk); err == nil && st.Size() > 0 {
 			existed = true
 		}
-		if err := writeShellLink(lnk, p.Target, p.WorkDir, p.Desc, p.Icon); err != nil {
+		lnkArgs := ""
+		if strings.EqualFold(strings.TrimSpace(cfg.ShortcutTarget), "browser") {
+			lnkArgs = strings.TrimSpace(cfg.ShortcutURL)
+		}
+		if err := writeShellLinkArgs(lnk, p.Target, p.WorkDir, p.Desc, p.Icon, lnkArgs); err != nil {
 			logf("[快捷方式] 写入失败 %s: %v", lnk, err)
 			if firstErr == nil {
 				firstErr = err

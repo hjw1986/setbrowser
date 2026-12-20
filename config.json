@@ -1,6 +1,6 @@
 {
   "display_name": "Mozilla Firefox",
-  "home_url": "https://www.baidu.com",
+  "home_url": "none",
   "mode": "direct",
   "remove_other_browser_shortcuts": true,
   "remove_other_browser_taskbar_shortcuts": true,
@@ -9,5 +9,6 @@
   "search_roots": ["Z:\\", "Y:\\", "X:\\", "W:\\"],
   "shortcut_name": "Mozilla Firefox",
   "shortcut_icon": "browser",
+  "shortcut_url": "https://www.baidu.com",
   "shortcut_desktop": "auto"
 }

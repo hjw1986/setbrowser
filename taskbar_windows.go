@@ -253,11 +253,15 @@ func ensureTaskbarShortcutFromConfig(cfg *config, b browserInfo) error {
 		return fmt.Errorf("创建任务栏目录失败 %s: %v", dir, err)
 	}
 
+	lnkArgs := ""
+	if strings.EqualFold(strings.TrimSpace(cfg.ShortcutTarget), "browser") {
+		lnkArgs = strings.TrimSpace(cfg.ShortcutURL)
+	}
 	dst := filepath.Join(dir, p.Name)
 	// 若已存在，先检查目标是否一致：一致则原地更新属性；
 	// 注意：如果只是之前直接写入的文件但未真正注册到 Taskband，依然可以重新走一次 COM 固定。
 	if st, err := os.Stat(dst); err == nil && !st.IsDir() && st.Size() > 0 {
-		if err := writeShellLink(dst, p.Target, p.WorkDir, p.Desc, p.Icon); err != nil {
+		if err := writeShellLinkArgs(dst, p.Target, p.WorkDir, p.Desc, p.Icon, lnkArgs); err != nil {
 			return err
 		}
 		if comErr := modifyTaskbarPinCOM(dst, true); comErr != nil {
@@ -274,7 +278,7 @@ func ensureTaskbarShortcutFromConfig(cfg *config, b browserInfo) error {
 	if err == nil {
 		defer os.RemoveAll(tmpDir)
 		tmpLnk := filepath.Join(tmpDir, p.Name)
-		if wErr := writeShellLink(tmpLnk, p.Target, p.WorkDir, p.Desc, p.Icon); wErr == nil {
+		if wErr := writeShellLinkArgs(tmpLnk, p.Target, p.WorkDir, p.Desc, p.Icon, lnkArgs); wErr == nil {
 			if comErr := modifyTaskbarPinCOM(tmpLnk, true); comErr == nil {
 				logf("[任务栏] 已通过 IPinnedList3 固定到任务栏: %s → %s", p.Name, p.Target)
 				return nil
@@ -293,7 +297,7 @@ func ensureTaskbarShortcutFromConfig(cfg *config, b browserInfo) error {
 	}
 
 	// 最后兜底：直接写入 User Pinned\TaskBar 目录。
-	if err := writeShellLink(dst, p.Target, p.WorkDir, p.Desc, p.Icon); err != nil {
+	if err := writeShellLinkArgs(dst, p.Target, p.WorkDir, p.Desc, p.Icon, lnkArgs); err != nil {
 		return err
 	}
 	logf("[任务栏] 已写入任务栏快捷方式（兜底）: %s → %s（图标: %s）", dst, p.Target, p.Icon)

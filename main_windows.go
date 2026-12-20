@@ -91,6 +91,10 @@ type config struct {
 	// "browser" 用目标浏览器图标，"self" 用本程序图标，其它值当作图标文件路径。
 	// 于是可以做到“目标指向本程序、图标借用浏览器”。
 	ShortcutIcon string `json:"shortcut_icon"`
+	// ShortcutURL 指定通过桌面/任务栏快捷方式主动打开浏览器时的默认主页。
+	// 配合 home_url="none" + mode="direct" 使用时，其他程序调用链接只开目标网址，
+	// 只有主动点快捷方式才开这个主页，且不经过启动器中转。
+	ShortcutURL string `json:"shortcut_url"`
 	// RemoveShortcuts 为 nil 时默认开启：桌面里其他浏览器的快捷方式会被删除；
 	// 写成 false 可关闭该行为。
 	RemoveShortcuts *bool `json:"remove_other_browser_shortcuts"`
@@ -202,6 +206,7 @@ func loadConfig(path string) (*config, error) {
 		ShortcutName:    extractField(raw, "shortcut_name"),
 		ShortcutTarget:  extractField(raw, "shortcut_target"),
 		ShortcutIcon:    extractField(raw, "shortcut_icon"),
+		ShortcutURL:     extractField(raw, "shortcut_url"),
 		ShortcutDesktop: extractField(raw, "shortcut_desktop"),
 		SearchRoots:     extractListField(raw, "search_roots"),
 		SearchExeNames:  extractListField(raw, "search_exe_names"),
@@ -1414,7 +1419,11 @@ func doRedirect(openBrowser bool, bootRun bool) {
 	}
 	checkStartupFolder()
 	if openBrowser {
-		launchBrowser(b.ExePath, home)
+		launchURL := home
+		if launchURL == "" {
+			launchURL = strings.TrimSpace(cfg.ShortcutURL)
+		}
+		launchBrowser(b.ExePath, launchURL)
 	} else {
 		logf("（静默模式：本次只改注册表，不打开浏览器）")
 	}
