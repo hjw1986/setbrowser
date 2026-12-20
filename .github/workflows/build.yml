@@ -1,11 +1,16 @@
-name: Build setbrowser (Windows)
+name: Build setbrowser
 
 on:
   push:
-    branches: [ main, master ]
-    tags: [ "v*" ]
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
   pull_request:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -14,9 +19,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: 
 
     steps:
       - name: Checkout repository
@@ -25,13 +27,15 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: /go.mod
-          cache-dependency-path: /go.sum
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
 
       - name: Run unit tests
+        working-directory: src
         run: go test -v ./...
 
-      - name: Build Windows executable (amd64)
+      - name: Build Windows executable
+        working-directory: src
         env:
           GOOS: windows
           GOARCH: amd64
@@ -40,14 +44,11 @@ jobs:
           go build -ldflags="-H=windowsgui -s -w" -o ../dist/setbrowser.exe .
 
       - name: Copy config file
-        working-directory: .
         run: |
           if [ -f config.json ]; then
             cp config.json dist/config.json
           elif [ -f src/config.json ]; then
             cp src/config.json dist/config.json
-          else
-            echo "::warning::未找到 config.json，产物中仅包含 setbrowser.exe"
           fi
 
       - name: Upload artifact
@@ -55,9 +56,8 @@ jobs:
         with:
           name: setbrowser-windows-amd64
           path: dist/
-          if-no-files-found: error
 
-      - name: Publish GitHub Release
+      - name: Publish Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
